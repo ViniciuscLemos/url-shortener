@@ -3,7 +3,7 @@ import { buildApp } from '../src/app.ts';
 import { browserOf, deviceOf, isBot, referrerOf } from '../src/clicks.ts';
 import { RateLimit } from '../src/limits.ts';
 import { readLines } from '../src/bulk.ts';
-import { checkAlias, checkUrl, randomCode, tidyAlias, tidyPasted } from '../src/links.ts';
+import { checkAlias, checkUrl, passQuery, randomCode, tidyAlias, tidyPasted } from '../src/links.ts';
 import { hashPassword, passwordMatches } from '../src/password.ts';
 import { startDatabase } from './db.ts';
 
@@ -172,6 +172,8 @@ describe('making links', () => {
     const hop = await visit(link.code);
     expect(hop.statusCode).toBe(302);
     expect(hop.headers.location).toBe('https://example.com/a/very/long/path?with=query');
+    const tagged = await visit(`${link.code}?utm_source=story&with=other`);
+    expect(tagged.headers.location).toBe('https://example.com/a/very/long/path?with=query&utm_source=story');
   });
 
   it('adds https when it was left out', async () => {
@@ -461,6 +463,14 @@ describe('small pieces', () => {
     expect(checkUrl('HTTPS://Example.com', 'sho.rt')).toEqual({ ok: true, value: 'https://example.com/' });
     expect(checkUrl('localhost:3000/x', 'sho.rt').ok).toBe(true);
     expect(checkAlias(' Promo ')).toEqual({ ok: true, value: 'promo' });
+  });
+
+  it('the query of the short link goes on to the long one', () => {
+    expect(passQuery('https://example.com/promo', {})).toBe('https://example.com/promo');
+    expect(passQuery('https://example.com/promo', { utm_source: 'story' })).toBe('https://example.com/promo?utm_source=story');
+    // what the long link already has stays as it was made
+    expect(passQuery('https://example.com/p?utm_source=bio', { utm_source: 'story', ref: 'a b' }))
+      .toBe('https://example.com/p?utm_source=bio&ref=a+b');
   });
 
   it('a custom name typed with spaces or accents becomes a usable one', () => {

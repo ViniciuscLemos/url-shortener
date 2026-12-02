@@ -6,7 +6,7 @@ import QRCode from 'qrcode';
 import type pg from 'pg';
 import { ClickQueue, browserOf, deviceOf, isBot, referrerOf } from './clicks.ts';
 import { RateLimit } from './limits.ts';
-import { checkAlias, checkExpiry, checkUrl, qrColor, randomCode } from './links.ts';
+import { checkAlias, checkExpiry, checkUrl, passQuery, qrColor, randomCode } from './links.ts';
 import { DEMO_LINKS } from './demo.ts';
 import { BULK_MAX, readLines } from './bulk.ts';
 import { newOwnerToken, ownerMatches } from './owner.ts';
@@ -356,7 +356,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     }
   };
 
-  app.get<{ Params: { code: string } }>('/:code', async (req, reply) => {
+  app.get<{ Params: { code: string }; Querystring: Record<string, unknown> }>('/:code', async (req, reply) => {
     const preview = req.params.code.endsWith('+');
     const code = (preview ? req.params.code.slice(0, -1) : req.params.code).toLowerCase();
     const link = await lookUp(code);
@@ -372,7 +372,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     count(link, req.headers['user-agent'], req.headers.referer);
     // 302 and not 301: a browser keeps a 301 forever and stops asking, so later clicks
     // wouldn't be counted (and the link could never point somewhere else)
-    return reply.redirect(link.url, 302);
+    return reply.redirect(passQuery(link.url, req.query ?? {}), 302);
   });
 
   app.post<{ Params: { code: string }; Body: { password?: string; from?: string } }>('/:code', async (req, reply) => {

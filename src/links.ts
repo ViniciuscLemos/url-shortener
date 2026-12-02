@@ -84,6 +84,23 @@ export function checkUrl(text: string, ownHost: string): Check<string> {
   return { ok: true, value: url.href };
 }
 
+/**
+ * The query of the short link goes on to the long one: /promo?utm_source=story lands with
+ * utm_source=story, so one link can be told apart per post without making another. What the
+ * long link already has wins, since the person who made it chose it.
+ */
+export function passQuery(target: string, query: Record<string, unknown>): string {
+  const keys = Object.keys(query);
+  if (!keys.length) return target;
+  const url = new URL(target);
+  for (const key of keys.slice(0, 20)) {
+    const value = query[key];
+    if (typeof value !== 'string' || url.searchParams.has(key)) continue;
+    url.searchParams.set(key, value);
+  }
+  return url.href;
+}
+
 const MAX_AHEAD = 2 * 365 * 24 * 3600_000;
 
 /** When the link stops working: a future moment up to two years ahead, or null for never. */

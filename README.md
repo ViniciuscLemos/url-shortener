@@ -86,7 +86,7 @@ Works on a phone and follows the system's dark mode:
 | `GET /api/links/{code}/qr.svg` | the QR code of the short link; `?color=` for a brand color |
 | `GET /api/links/{code}/qr.png?size=1200` | the same as PNG, 128 to 2048 pixels |
 | `GET /{code}+` | where the short link goes, without going (no click counted) |
-| `GET /{code}` | the redirect (410 when the link is turned off), or the password page |
+| `GET /{code}` | the redirect (410 when the link is turned off), or the password page. Its query goes on to the long link (`/promo?utm_source=story`), without replacing what the long link already has |
 | `POST /{code}` | the password page's form (`password`) → 303 to the link, 401 when wrong, 429 after ten tries |
 
 ## Running it
