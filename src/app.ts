@@ -230,7 +230,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
 
   // Change where a link goes, or turn it off and on. Only with the token given when it was
   // made: there are no accounts, the browser that made the link is the owner.
-  app.patch<{ Params: { code: string }; Body: { url?: unknown; disabled?: unknown; expiresAt?: unknown; password?: unknown } }>('/api/links/:code', async (req, reply) => {
+  app.patch<{ Params: { code: string }; Body: { url?: unknown; disabled?: unknown; expiresAt?: unknown; password?: unknown; alias?: unknown } }>('/api/links/:code', async (req, reply) => {
     const code = req.params.code.toLowerCase();
     const { rows } = await pool.query<Link>('SELECT * FROM links WHERE code = $1', [code]);
     const link = rows[0];
@@ -263,10 +263,24 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
       if (!password.ok) return reply.code(400).send({ error: password.error });
       passwordHash = password.value && hashPassword(password.value);
     }
-    const updated = (await pool.query<Link>(
-      'UPDATE links SET url = $1, disabled_at = $2, expires_at = $3, password_hash = $4 WHERE id = $5 RETURNING *',
-      [target, disabledAt, expiresAt, passwordHash, link.id])).rows[0]!;
-    // the copy in memory would keep sending people to the old address
+    // a new name, for the typo noticed after the link went out. The old name stops working,
+    // so it's the owner's call (a QR code already printed keeps the old one)
+    let newCode = link.code;
+    if (body.alias !== undefined) {
+      const checked = typeof body.alias === 'string' ? checkAlias(body.alias) : { ok: false as const, error: 'The new name is text.' };
+      if (!checked.ok) return reply.code(400).send({ error: checked.error });
+      newCode = checked.value;
+    }
+    let updated: Link;
+    try {
+      updated = (await pool.query<Link>(
+        'UPDATE links SET url = $1, disabled_at = $2, expires_at = $3, password_hash = $4, code = $5 WHERE id = $6 RETURNING *',
+        [target, disabledAt, expiresAt, passwordHash, newCode, link.id])).rows[0]!;
+    } catch (err) {
+      if ((err as { code?: string }).code === '23505') return reply.code(409).send({ error: `"${newCode}" is taken, try another name.` });
+      throw err;
+    }
+    // the copy in memory would keep sending people to the old address (or the old name)
     recent.forget(code);
     return view(updated, true);
   });

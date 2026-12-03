@@ -55,6 +55,25 @@ describe('changing a link later', () => {
     expect((await visit(link.code)).headers.location).toBe('https://new.example.com/page');
   });
 
+  it('can get a new name, and the old one stops working', async () => {
+    const link = (await shorten({ url: 'https://example.com', alias: 'blak-friday' })).json();
+    await visit('blak-friday');
+    await shorten({ url: 'https://other.example.com', alias: 'taken' });
+
+    const res = await change('blak-friday', { alias: 'Black Friday' }, link.ownerToken);
+    expect(res.statusCode).toBe(200);
+    expect(res.json().code).toBe('black-friday');
+    expect((await visit('black-friday')).headers.location).toBe('https://example.com/');
+    expect((await visit('blak-friday')).statusCode).toBe(404);
+    // the click before the rename stays with the link, next to the one after it
+    await app.clicks.flush();
+    expect((await app.inject({ method: 'GET', url: '/api/links/black-friday' })).json().clicks).toBe(2);
+
+    expect((await change('black-friday', { alias: 'taken' }, link.ownerToken)).statusCode).toBe(409);
+    expect((await change('black-friday', { alias: 42 }, link.ownerToken)).statusCode).toBe(400);
+    expect((await change('black-friday', { alias: 'other' })).statusCode).toBe(403);
+  });
+
   it('nobody else can, and the token never comes back in a read', async () => {
     const link = (await shorten({ url: 'https://example.com' })).json();
     expect((await change(link.code, { url: 'https://evil.example' })).statusCode).toBe(403);
