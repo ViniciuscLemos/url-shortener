@@ -5,6 +5,9 @@ export interface Stats {
   days: { day: string; clicks: number }[];
   // the 24 hours of the day (in the stats timezone), so you know when to post the link
   hours: number[];
+  // Monday to Sunday, same timezone: a link for a lunch place and one for a party don't get
+  // clicked on the same days
+  weekdays: number[];
   referrers: { name: string; clicks: number }[];
   devices: { name: string; clicks: number }[];
   browsers: { name: string; clicks: number }[];
@@ -18,7 +21,7 @@ export interface Stats {
  */
 export async function linkStats(pool: pg.Pool, linkId: number, total: number, days = 30, tz = 'America/Sao_Paulo'): Promise<Stats> {
   const since = `now() - make_interval(days => $2)`;
-  const [perDay, perHour, referrers, devices, browsers] = await Promise.all([
+  const [perDay, perHour, perWeekday, referrers, devices, browsers] = await Promise.all([
     // one row per day from link_days (kept by each batch of clicks), and generate_series
     // fills the days without clicks with 0, so the chart has no holes
     pool.query<{ day: string; clicks: string }>(
@@ -36,6 +39,15 @@ export async function linkStats(pool: pg.Pool, linkId: number, total: number, da
        GROUP BY h.hour ORDER BY h.hour`,
       [linkId, days, tz],
     ),
+    // isodow is 1 for Monday, 7 for Sunday
+    pool.query<{ clicks: string }>(
+      `SELECT count(c.id) AS clicks
+       FROM generate_series(1, 7) AS w(day)
+       LEFT JOIN clicks c ON c.link_id = $1 AND c.clicked_at > ${since}
+         AND extract(isodow FROM c.clicked_at AT TIME ZONE $3) = w.day
+       GROUP BY w.day ORDER BY w.day`,
+      [linkId, days, tz],
+    ),
     top(pool, `COALESCE(referrer, 'direct')`, linkId, days, since),
     top(pool, 'device', linkId, days, since),
     top(pool, 'browser', linkId, days, since),
@@ -44,6 +56,7 @@ export async function linkStats(pool: pg.Pool, linkId: number, total: number, da
     total,
     days: perDay.rows.map((r) => ({ day: r.day, clicks: Number(r.clicks) })),
     hours: perHour.rows.map((r) => Number(r.clicks)),
+    weekdays: perWeekday.rows.map((r) => Number(r.clicks)),
     referrers: referrers,
     devices,
     browsers,

@@ -216,6 +216,7 @@ async function openStats(code) {
   $('stats-week').textContent = stats.days.slice(-7).reduce((sum, d) => sum + d.clicks, 0).toLocaleString('en-US');
   drawChart(stats.days);
   drawHours(stats.hours);
+  drawWeekdays(stats.weekdays);
   bars('referrers', stats.referrers, (name) => (name === 'direct' ? 'Direct or app' : name));
   bars('devices', stats.devices, (name) => name[0].toUpperCase() + name.slice(1));
   bars('browsers', stats.browsers, (name) => name);
@@ -307,6 +308,28 @@ function drawHours(hours) {
   $('hours-note').textContent = total < 5
     ? '· a few more clicks and it shows the busy hours'
     : `· ${Math.round((100 * window3) / total)}% of the clicks come between ${best}h and ${(best + 3) % 24}h`;
+}
+
+const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+
+// the same idea for the days of the week, and the one that gets the most clicks
+function weekdayNote(weekdays) {
+  const total = weekdays.reduce((s, n) => s + n, 0);
+  if (total < 5) return '· a few more clicks and it shows the busy days';
+  const best = weekdays.indexOf(Math.max(...weekdays));
+  return `· most on ${WEEKDAYS[best]}s (${Math.round((100 * weekdays[best]) / total)}%)`;
+}
+
+function drawWeekdays(weekdays) {
+  const max = Math.max(1, ...weekdays);
+  $('weekdays').replaceChildren(...weekdays.map((n, d) => {
+    const li = el('li', { title: `${WEEKDAYS[d]}: ${n} click${n === 1 ? '' : 's'}` },
+      el('span', { class: 'sr-only' }, `${WEEKDAYS[d]}, ${n} click${n === 1 ? '' : 's'}`));
+    li.style.setProperty('--h', `${n ? Math.max(6, (100 * n) / max) : 3}%`);
+    if (!n) li.className = 'zero';
+    return li;
+  }));
+  $('weekdays-note').textContent = weekdayNote(weekdays);
 }
 
 function bars(id, rows, label) {

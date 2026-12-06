@@ -185,6 +185,8 @@ tr.is-off .code { text-decoration: line-through; }
 .hour-bars { list-style: none; margin: 8px 0 0; padding: 0; height: 64px; display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; align-items: end; border-bottom: 1px solid var(--line); }
 .hour-bars li { height: var(--h); background: var(--ink); opacity: .7; border-radius: 1px 1px 0 0; }
 .hour-bars li.zero { opacity: .15; }
+.day-bars { grid-template-columns: repeat(7, 1fr); gap: 8px; }
+.week-axis { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; }
 
 /* five colors for the QR; the swatch is the radio's look, the radio itself stays for the keyboard */
 .qr-colors { border: 0; margin: 0; padding: 0; display: flex; gap: 6px; }

@@ -391,6 +391,10 @@ describe('counting clicks', () => {
     expect(stats.days.at(-1).clicks).toBe(3);
     expect(stats.hours).toHaveLength(24);
     expect(stats.hours.reduce((s: number, n: number) => s + n, 0)).toBe(3);
+    // all three today, so one day of the week has them all
+    expect(stats.weekdays).toHaveLength(7);
+    expect(Math.max(...stats.weekdays)).toBe(3);
+    expect(stats.weekdays.reduce((s: number, n: number) => s + n, 0)).toBe(3);
     expect(stats.days.slice(0, -1).every((d: { clicks: number }) => d.clicks === 0)).toBe(true);
     expect(stats.referrers).toEqual([{ name: 'instagram.com', clicks: 2 }, { name: 'direct', clicks: 1 }]);
     expect(stats.devices).toEqual([{ name: 'phone', clicks: 2 }, { name: 'computer', clicks: 1 }]);
