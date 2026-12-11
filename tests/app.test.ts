@@ -401,6 +401,22 @@ describe('counting clicks', () => {
     expect(stats.browsers).toEqual([{ name: 'Chrome', clicks: 2 }, { name: 'Firefox', clicks: 1 }]);
   });
 
+  it('says how many clicks came in the days before the chart', async () => {
+    const { code } = (await shorten({ url: 'https://example.com/before' })).json();
+    await visit(code, { 'user-agent': FIREFOX_PC });
+    const id = (await db.pool.query('SELECT id FROM links WHERE code = $1', [code])).rows[0].id;
+    // 35 days ago is in the 30 before the chart, 61 days ago is too far back
+    await db.pool.query(
+      `INSERT INTO link_days (link_id, day, clicks)
+       VALUES ($1, (now() AT TIME ZONE 'America/Sao_Paulo')::date - 35, 6), ($1, (now() AT TIME ZONE 'America/Sao_Paulo')::date - 61, 100)`,
+      [id],
+    );
+    const { stats } = (await app.inject({ method: 'GET', url: `/api/links/${code}` })).json();
+    expect(stats.previous).toBe(6);
+    // with 7 days, the week before has none of those
+    expect((await app.inject({ method: 'GET', url: `/api/links/${code}?days=7` })).json().stats.previous).toBe(0);
+  });
+
   it('a batch of clicks across links lands in one go', async () => {
     const a = (await shorten({ url: 'https://a.com' })).json().code;
     const b = (await shorten({ url: 'https://b.com' })).json().code;

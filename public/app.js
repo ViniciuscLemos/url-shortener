@@ -215,6 +215,7 @@ async function openStats(code) {
   $('stats-total').textContent = stats.total.toLocaleString('en-US');
   $('stats-week').textContent = stats.days.slice(-7).reduce((sum, d) => sum + d.clicks, 0).toLocaleString('en-US');
   drawChart(stats.days);
+  $('chart-change').textContent = changeNote(stats.days, stats.previous);
   drawHours(stats.hours);
   drawWeekdays(stats.weekdays);
   bars('referrers', stats.referrers, (name) => (name === 'direct' ? 'Direct or app' : name));
@@ -308,6 +309,16 @@ function drawHours(hours) {
   $('hours-note').textContent = total < 5
     ? '· a few more clicks and it shows the busy hours'
     : `· ${Math.round((100 * window3) / total)}% of the clicks come between ${best}h and ${(best + 3) % 24}h`;
+}
+
+// the 30 days against the 30 before: is the link picking up or fading? Nothing to compare
+// for a link that didn't exist then, and a small difference isn't news
+function changeNote(days, previous) {
+  const now = days.reduce((s, d) => s + d.clicks, 0);
+  if (!previous) return '';
+  const change = Math.round((100 * (now - previous)) / previous);
+  if (Math.abs(change) < 10) return `· about the same as the ${days.length} days before`;
+  return `· ${Math.abs(change)}% ${change > 0 ? 'more' : 'fewer'} than the ${days.length} days before`;
 }
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
