@@ -51,7 +51,10 @@ function ago(iso) {
   const hours = Math.round(minutes / 60);
   if (hours < 24) return `${hours} h ago`;
   const days = Math.round(hours / 24);
-  return days === 1 ? 'yesterday' : `${days} days ago`;
+  if (days === 1) return 'yesterday';
+  // "95 days ago" takes a moment to read, "3 months ago" doesn't
+  if (days >= 60) return `${Math.round(days / 30)} months ago`;
+  return `${days} days ago`;
 }
 
 // make a link
@@ -213,6 +216,8 @@ async function openStats(code) {
   showOwner(data);
   setQr($('stats-qr'), data.code, qrColorPicked());
   $('stats-total').textContent = stats.total.toLocaleString('en-US');
+  // "· last one 4 months ago" is the hint that a link can be turned off or reused
+  $('stats-last').textContent = stats.lastClick ? ` · last one ${ago(stats.lastClick)}` : '';
   $('stats-week').textContent = stats.days.slice(-7).reduce((sum, d) => sum + d.clicks, 0).toLocaleString('en-US');
   drawChart(stats.days);
   $('chart-change').textContent = changeNote(stats.days, stats.previous);

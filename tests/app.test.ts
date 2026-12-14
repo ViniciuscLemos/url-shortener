@@ -396,9 +396,24 @@ describe('counting clicks', () => {
     expect(Math.max(...stats.weekdays)).toBe(3);
     expect(stats.weekdays.reduce((s: number, n: number) => s + n, 0)).toBe(3);
     expect(stats.days.slice(0, -1).every((d: { clicks: number }) => d.clicks === 0)).toBe(true);
+    // the newest click just happened
+    expect(Date.now() - new Date(stats.lastClick).getTime()).toBeLessThan(60_000);
     expect(stats.referrers).toEqual([{ name: 'instagram.com', clicks: 2 }, { name: 'direct', clicks: 1 }]);
     expect(stats.devices).toEqual([{ name: 'phone', clicks: 2 }, { name: 'computer', clicks: 1 }]);
     expect(stats.browsers).toEqual([{ name: 'Chrome', clicks: 2 }, { name: 'Firefox', clicks: 1 }]);
+  });
+
+  it('says when the last click came, even before the chart window', async () => {
+    const { code } = (await shorten({ url: 'https://example.com/old-one' })).json();
+    expect((await app.inject({ method: 'GET', url: `/api/links/${code}` })).json().stats.lastClick).toBeNull();
+    const id = (await db.pool.query('SELECT id FROM links WHERE code = $1', [code])).rows[0].id;
+    await db.pool.query(
+      `INSERT INTO clicks (link_id, clicked_at, device, browser) VALUES ($1, now() - interval '200 days', 'phone', 'Chrome'), ($1, now() - interval '120 days', 'phone', 'Chrome')`,
+      [id],
+    );
+    const { stats } = (await app.inject({ method: 'GET', url: `/api/links/${code}?days=7` })).json();
+    const daysAgo = (Date.now() - new Date(stats.lastClick).getTime()) / 86_400_000;
+    expect(Math.round(daysAgo)).toBe(120);
   });
 
   it('says how many clicks came in the days before the chart', async () => {
