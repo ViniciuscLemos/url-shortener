@@ -416,6 +416,20 @@ describe('counting clicks', () => {
     expect(Math.round(daysAgo)).toBe(120);
   });
 
+  it('says which day had the most clicks, any time back', async () => {
+    const { code } = (await shorten({ url: 'https://example.com/best-day' })).json();
+    expect((await app.inject({ method: 'GET', url: `/api/links/${code}` })).json().stats.bestDay).toBeNull();
+    const id = (await db.pool.query('SELECT id FROM links WHERE code = $1', [code])).rows[0].id;
+    // 90 days ago is out of the chart but still the best; two days tied at 40, the newer one wins
+    await db.pool.query(
+      `INSERT INTO link_days (link_id, day, clicks)
+       VALUES ($1, '2026-01-10', 40), ($1, '2026-02-01', 40), ($1, '2025-11-28', 12)`,
+      [id],
+    );
+    const { stats } = (await app.inject({ method: 'GET', url: `/api/links/${code}?days=7` })).json();
+    expect(stats.bestDay).toEqual({ day: '2026-02-01', clicks: 40 });
+  });
+
   it('says how many clicks came in the days before the chart', async () => {
     const { code } = (await shorten({ url: 'https://example.com/before' })).json();
     await visit(code, { 'user-agent': FIREFOX_PC });

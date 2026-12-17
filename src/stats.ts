@@ -13,6 +13,9 @@ export interface Stats {
   // when the newest click came, any time (not just in the window): a link nobody opened in
   // months is one to turn off or give a new destination. null before the first click
   lastClick: string | null;
+  // the day with the most clicks since the link was made, from link_days: the post or the
+  // story that worked best, to know what to do again. null before the first click
+  bestDay: { day: string; clicks: number } | null;
   referrers: { name: string; clicks: number }[];
   devices: { name: string; clicks: number }[];
   browsers: { name: string; clicks: number }[];
@@ -26,7 +29,7 @@ export interface Stats {
  */
 export async function linkStats(pool: pg.Pool, linkId: number, total: number, days = 30, tz = 'America/Sao_Paulo'): Promise<Stats> {
   const since = `now() - make_interval(days => $2)`;
-  const [perDay, before, perHour, perWeekday, last, referrers, devices, browsers] = await Promise.all([
+  const [perDay, before, perHour, perWeekday, last, best, referrers, devices, browsers] = await Promise.all([
     // one row per day from link_days (kept by each batch of clicks), and generate_series
     // fills the days without clicks with 0, so the chart has no holes
     pool.query<{ day: string; clicks: string }>(
@@ -62,6 +65,12 @@ export async function linkStats(pool: pg.Pool, linkId: number, total: number, da
     ),
     // the (link_id, clicked_at) index answers this from its last entry
     pool.query<{ at: Date | null }>('SELECT max(clicked_at) AS at FROM clicks WHERE link_id = $1', [linkId]),
+    // a tie goes to the newer day, the one people still remember
+    pool.query<{ day: string; clicks: string }>(
+      `SELECT to_char(day, 'YYYY-MM-DD') AS day, clicks FROM link_days
+       WHERE link_id = $1 AND clicks > 0 ORDER BY clicks DESC, day DESC LIMIT 1`,
+      [linkId],
+    ),
     top(pool, `COALESCE(referrer, 'direct')`, linkId, days, since),
     top(pool, 'device', linkId, days, since),
     top(pool, 'browser', linkId, days, since),
@@ -73,6 +82,7 @@ export async function linkStats(pool: pg.Pool, linkId: number, total: number, da
     hours: perHour.rows.map((r) => Number(r.clicks)),
     weekdays: perWeekday.rows.map((r) => Number(r.clicks)),
     lastClick: last.rows[0]!.at ? new Date(last.rows[0]!.at).toISOString() : null,
+    bestDay: best.rows[0] ? { day: best.rows[0].day, clicks: Number(best.rows[0].clicks) } : null,
     referrers: referrers,
     devices,
     browsers,

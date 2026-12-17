@@ -218,6 +218,7 @@ async function openStats(code) {
   $('stats-total').textContent = stats.total.toLocaleString('en-US');
   // "· last one 4 months ago" is the hint that a link can be turned off or reused
   $('stats-last').textContent = stats.lastClick ? ` · last one ${ago(stats.lastClick)}` : '';
+  $('stats-best').textContent = bestDayNote(stats.bestDay);
   $('stats-week').textContent = stats.days.slice(-7).reduce((sum, d) => sum + d.clicks, 0).toLocaleString('en-US');
   drawChart(stats.days);
   $('chart-change').textContent = changeNote(stats.days, stats.previous);
@@ -324,6 +325,16 @@ function changeNote(days, previous) {
   const change = Math.round((100 * (now - previous)) / previous);
   if (Math.abs(change) < 10) return `· about the same as the ${days.length} days before`;
   return `· ${Math.abs(change)}% ${change > 0 ? 'more' : 'fewer'} than the ${days.length} days before`;
+}
+
+// the best day ever, so you can look back at what was posted then. One click isn't a best day
+function bestDayNote(best) {
+  if (!best || best.clicks < 2) return '';
+  // the day comes as YYYY-MM-DD in the stats timezone; noon keeps it on the same date anywhere
+  const day = new Date(`${best.day}T12:00:00`);
+  const sameYear = day.getFullYear() === new Date().getFullYear();
+  const label = day.toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(sameYear ? {} : { year: 'numeric' }) });
+  return ` · best day ${label}, ${best.clicks.toLocaleString('en-US')} clicks`;
 }
 
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
