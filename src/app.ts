@@ -6,7 +6,7 @@ import QRCode from 'qrcode';
 import type pg from 'pg';
 import { ClickQueue, browserOf, deviceOf, isBot, referrerOf } from './clicks.ts';
 import { RateLimit } from './limits.ts';
-import { checkAlias, checkExpiry, checkUrl, passQuery, qrColor, randomCode } from './links.ts';
+import { badgeSvg, checkAlias, checkExpiry, checkUrl, passQuery, qrColor, randomCode, shortCount } from './links.ts';
 import { DEMO_LINKS } from './demo.ts';
 import { BULK_MAX, readLines } from './bulk.ts';
 import { newOwnerToken, ownerMatches } from './owner.ts';
@@ -344,6 +344,18 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
       const size = Math.min(2048, Math.max(128, Number(req.query.size) || 1024));
       return reply.type('image/png').send(await QRCode.toBuffer(url, { ...options, type: 'png', width: size }));
     });
+
+  // the total as a small image, to put in a README or a post: ![clicks](.../badge.svg).
+  // Only the total, which the numbers page already shows to anyone, so no token
+  app.get<{ Params: { code: string }; Querystring: { label?: string } }>('/api/links/:code/badge.svg', async (req, reply) => {
+    const label = (req.query.label ?? 'clicks').trim();
+    if (!label || label.length > 24) return reply.code(400).send({ error: 'The label has 1 to 24 characters.' });
+    const { rows } = await pool.query<{ clicks: string }>('SELECT clicks FROM links WHERE code = $1', [req.params.code.toLowerCase()]);
+    if (!rows[0]) return reply.code(404).send({ error: 'No short link with this name.' });
+    // GitHub keeps its own copy of README images, so a few minutes stale is the best it gets anyway
+    reply.header('Cache-Control', 'public, max-age=300');
+    return reply.type('image/svg+xml').send(badgeSvg(label, shortCount(Number(rows[0].clicks))));
+  });
 
   // a + at the end (trail.app/abc+) shows where the link goes instead of going there, for
   // whoever wants to look before clicking. No click is counted

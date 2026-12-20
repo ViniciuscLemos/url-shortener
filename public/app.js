@@ -243,8 +243,22 @@ function setQr(link, code, color = '161513') {
   if (link.id === 'stats-qr') {
     $('qr-png').href = `${base}.png${tint ? `${tint}&` : '?'}size=1200`;
     $('qr-png').download = `trail-${code}.png`;
+    $('copy-badge').dataset.code = code;
   }
 }
+
+// Markdown for a README: the badge, linking to the short link itself
+$('copy-badge').addEventListener('click', async () => {
+  const code = $('copy-badge').dataset.code;
+  const short = `${location.origin}/${code}`;
+  try {
+    await navigator.clipboard.writeText(`[![clicks](${location.origin}/api/links/${encodeURIComponent(code)}/badge.svg)](${short})`);
+    $('copy-badge').textContent = 'Badge copied';
+  } catch {
+    $('copy-badge').textContent = "Couldn't copy";
+  }
+  setTimeout(() => { $('copy-badge').textContent = 'Copy badge'; }, 1800);
+});
 
 // the color of the QR in the stats: picked once, kept for the next links in this browser
 function qrColorPicked() {

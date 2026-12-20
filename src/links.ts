@@ -115,6 +115,38 @@ export function checkExpiry(value: unknown, now = new Date()): { ok: true; value
   return { ok: true, value: at };
 }
 
+/** A click count short enough for a badge: 940, 9,412, 12.3k, 1.2M. */
+export function shortCount(n: number): string {
+  if (n < 10_000) return n.toLocaleString('en-US');
+  const [size, unit] = n < 1_000_000 ? [1_000, 'k'] : [1_000_000, 'M'];
+  // 12.0k reads worse than 12k, and 123.4k is longer than it needs to be
+  const value = n / size;
+  const text = value >= 100 ? Math.floor(value).toString() : (Math.floor(value * 10) / 10).toString();
+  return text + unit;
+}
+
+const escapeXml = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
+
+/**
+ * A small "clicks | 1,234" image for a README or a blog post, in the style people already
+ * know from the badges on GitHub. Text width is a guess (about 7px a character at 11px), the
+ * same trick those badges use, which is close enough for digits and short words.
+ */
+export function badgeSvg(label: string, value: string): string {
+  const width = (text: string) => Math.round(text.length * 6.8) + 12;
+  const left = width(label);
+  const right = width(value);
+  const total = left + right;
+  const l = escapeXml(label);
+  const v = escapeXml(value);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${total}" height="20" role="img" aria-label="${l}: ${v}">` +
+    `<title>${l}: ${v}</title>` +
+    `<rect width="${left}" height="20" fill="#555"/><rect x="${left}" width="${right}" height="20" fill="#1a6b4c"/>` +
+    `<g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">` +
+    `<text x="${left / 2}" y="14">${l}</text><text x="${left + right / 2}" y="14">${v}</text></g></svg>`;
+}
+
 // The color of a QR code: six hex digits, dark enough against white for a phone camera to
 // read it. The contrast is the WCAG formula; 4.5 is the line for text, and cameras are
 // pickier than eyes about light colors, so the same line holds here.

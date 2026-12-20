@@ -3,7 +3,7 @@ import { buildApp } from '../src/app.ts';
 import { browserOf, deviceOf, isBot, referrerOf } from '../src/clicks.ts';
 import { RateLimit } from '../src/limits.ts';
 import { readLines } from '../src/bulk.ts';
-import { checkAlias, checkUrl, passQuery, randomCode, tidyAlias, tidyPasted } from '../src/links.ts';
+import { badgeSvg, checkAlias, checkUrl, passQuery, randomCode, shortCount, tidyAlias, tidyPasted } from '../src/links.ts';
 import { hashPassword, passwordMatches } from '../src/password.ts';
 import { startDatabase } from './db.ts';
 
@@ -245,6 +245,23 @@ describe('making links', () => {
     expect((await app.inject({ method: 'GET', url: `/api/links/${code}/qr.svg?color=ffee88` })).statusCode).toBe(400);
     expect((await app.inject({ method: 'GET', url: `/api/links/${code}/qr.svg?color=red` })).statusCode).toBe(400);
     expect((await app.inject({ method: 'GET', url: `/api/links/${code}/qr.gif` })).statusCode).toBe(404);
+  });
+
+  it('a clicks badge for a README', async () => {
+    const { code } = (await shorten({ url: 'https://example.com', alias: 'my-repo' })).json();
+    await visit(code);
+    await visit(code);
+    await app.clicks.flush();
+    const badge = await app.inject({ method: 'GET', url: `/api/links/${code}/badge.svg` });
+    expect(badge.statusCode).toBe(200);
+    expect(badge.headers['content-type']).toContain('image/svg+xml');
+    expect(badge.body).toContain('aria-label="clicks: 2"');
+    // a label of your own, escaped, and the checks
+    const own = await app.inject({ method: 'GET', url: `/api/links/MY-REPO/badge.svg?label=${encodeURIComponent('<visits>')}` });
+    expect(own.body).toContain('&lt;visits&gt;: 2');
+    expect(own.body).not.toContain('<visits>');
+    expect((await app.inject({ method: 'GET', url: `/api/links/${code}/badge.svg?label=${'x'.repeat(25)}` })).statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/links/nope123/badge.svg' })).statusCode).toBe(404);
   });
 
   it('health and the examples of the demo', async () => {
@@ -494,6 +511,13 @@ describe('counting clicks', () => {
 });
 
 describe('small pieces', () => {
+  it('badge numbers stay short', () => {
+    expect([940, 9412, 12_345, 123_456, 1_250_000, 12_000].map(shortCount)).toEqual(['940', '9,412', '12.3k', '123k', '1.2M', '12k']);
+    const svg = badgeSvg('clicks', '9,412');
+    expect(svg).toMatch(/^<svg[^>]*width="(\d+)"/);
+    expect(svg).toContain('<title>clicks: 9,412</title>');
+  });
+
   it('random codes avoid look-alike characters', () => {
     const codes = Array.from({ length: 500 }, randomCode);
     expect(codes.join('')).not.toMatch(/[01lo]/);
