@@ -20,7 +20,7 @@ What's there today:
 ## How it works
 
 - **Codes.** 7 random characters from 32 (letters and digits without `0 o 1 l`, which get mixed up when someone types the link by hand): about 34 billion codes, and you can't guess the next one like you could with 1, 2, 3. Everything is lower case, so `/Black-Friday` and `/black-friday` are the same link.
-- **Custom names.** 3 to 32 letters, numbers or dashes. Paths the site uses (`api`, `assets`...) can't be taken. A name that already exists gets a 409, with the `ON CONFLICT DO NOTHING` deciding it in the database instead of a check before the insert that two people could pass at the same time.
+- **Custom names.** 3 to 32 letters, numbers or dashes. Paths the site uses (`api`, `assets`...) can't be taken. A name that already exists gets a 409, with the `ON CONFLICT DO NOTHING` deciding it in the database instead of a check before the insert that two people could pass at the same time. The answer brings up to three names like it that are free (`natal` taken: `natal-2026`, `natal-2`, `natal-3`), and on the page one click puts one in the field.
 - **Which links are accepted.** Only `http` and `https`. `javascript:`, `data:` and `file:` would turn a trusted looking short link into a way to attack whoever clicks. A link to this site itself is refused too, since it could loop. `example.com/page` without the `https://` gets it added, because that's how people paste.
 - **302, not 301.** A browser remembers a 301 forever and stops asking the server, so the next clicks wouldn't be counted and the link could never be changed.
 - **Clicks don't slow the redirect.** They wait in memory and go to the database in batches: every 2 seconds or every 200 clicks, one `INSERT` for all of them (`unnest` of arrays) and one `UPDATE` for the totals. If the database is having a bad moment, a few clicks are lost but the redirects keep working.
@@ -52,7 +52,7 @@ What's there today:
 
   <img src="docs/bulk.png" alt="A list of five links sent at once: two made, one name already taken, one line that isn't a link, each with its line number" width="620">
 - **A badge for a README.** *Copy badge*, under the QR code, copies the Markdown for a little `clicks | 1,234` image that links to the short link, the kind people already put at the top of a GitHub README. It reads the total column, so it costs one indexed query, and past 10 thousand it shortens to `12.3k`. `?label=downloads` changes the word on the left (escaped, since anyone can type it). The total is already public on the numbers page, so it needs no token.
-- **Hot links skip the database. The last 1000 links used stay in memory, so a popular link is answered without a query.
+- **Hot links skip the database.** The last 1000 links used stay in memory, so a popular link is answered without a query.
 - **Only people count.** WhatsApp, Slack, Telegram and the like open the link to draw the preview card. That isn't a click, so user agents of bots, previews and scripts are left out. From each click it keeps the day, the site it came from (just `instagram.com`, not the whole address), the kind of device and the browser. No IP.
 - **The stats.** Clicks per day for the last 30 days in the São Paulo timezone (a click at 23:30 there is already the next day in UTC), with `generate_series` filling the days without clicks so the chart has no holes. Every query goes through the `(link_id, clicked_at)` index and only reads that link's rows in that window. The total is a column updated with each batch, so it never needs a `COUNT(*)` over everything; next to it, when the last click came (*"last one 4 months ago"*), the hint that a link can be turned off or pointed somewhere new, and its best day ever (*"best day Dec 3, 140 clicks"*), any time back, to go look at what was posted that day and do it again. The chart doesn't count clicks either: each batch also adds to a `link_days` table (one row per link per day, an `INSERT ... ON CONFLICT DO UPDATE`), and the 30 days are 30 small rows from there. A link with a million clicks draws as fast as one with ten. Next to the chart it says how those 30 days compare with the 30 before (*"40% more than the 30 days before"*), so a link picking up and one fading out don't look the same; that's one more sum over the same table.
 - **When in the day.** The 24 hours side by side, in the same timezone, and a line on the three hours in a row that got the most clicks (*"26% of the clicks come between 19h and 22h"*): that's when the people who click are around, so it's when to post the link again. With fewer than five clicks it doesn't pretend to know. Under it, the seven days of the week the same way (*"most on Fridays (31%)"*), since a link for a lunch place and one for a party don't get clicked on the same days.
@@ -77,7 +77,7 @@ Works on a phone and follows the system's dark mode:
 
 | | |
 |---|---|
-| `POST /api/links` | `{"url": "...", "alias": "optional, typed freely: Black Friday becomes black-friday", "expiresAt": "optional, 2026-12-01", "password": "optional"}` → the short link (201) with its `ownerToken`, 400 for a bad link or name, 409 for a taken name |
+| `POST /api/links` | `{"url": "...", "alias": "optional, typed freely: Black Friday becomes black-friday", "expiresAt": "optional, 2026-12-01", "password": "optional"}` → the short link (201) with its `ownerToken`, 400 for a bad link or name, 409 for a taken name, with free `suggestions` |
 | `POST /api/links/bulk` | `{"text": "one link per line, a name after a comma"}` → `made` and each line with its link and `ownerToken`, or why not |
 | `PATCH /api/links/{code}` | `Authorization: Bearer <ownerToken>` and `{"url": "..."}`, `{"disabled": true}`, `{"expiresAt": "..." / null}`, `{"password": "..." / null}` or `{"alias": "new name"}` (the old name stops working, 409 when the new one is taken) → the link; 403 without the right token |
 | `GET /api/links/{code}/clicks.csv` | same token → every click as CSV |
@@ -86,7 +86,7 @@ Works on a phone and follows the system's dark mode:
 | `GET /api/links/{code}` | the link, its total and the stats (`?days=` up to 90); `url` is null for a link with a password, unless the owner token comes along |
 | `GET /api/links/{code}/qr.svg` | the QR code of the short link; `?color=` for a brand color |
 | `GET /api/links/{code}/qr.png?size=1200` | the same as PNG, 128 to 2048 pixels |
-| `GET /api/links/{code}/badge.svg` | the total as a small `clicks | 1,234` image for a README (`?label=` up to 24 characters); cached 5 minutes |
+| `GET /api/links/{code}/badge.svg` | the total as a small `clicks \| 1,234` image for a README (`?label=` up to 24 characters); cached 5 minutes |
 | `GET /{code}+` | where the short link goes, without going (no click counted) |
 | `GET /{code}` | the redirect (410 when the link is turned off), or the password page. Its query goes on to the long link (`/promo?utm_source=story`), without replacing what the long link already has |
 | `POST /{code}` | the password page's form (`password`) → 303 to the link, 401 when wrong, 429 after ten tries |

@@ -41,6 +41,26 @@ export function checkAlias(text: string): Check<string> {
 }
 
 /**
+ * Names to offer when the one asked for is taken: "natal" gives natal-2026, natal-2,
+ * natal-3... and "natal-2" goes on from 3 instead of becoming natal-2-2. A long name is
+ * cut so the ending fits in the 32 characters.
+ */
+export function similarNames(alias: string, year = new Date().getFullYear()): string[] {
+  const numbered = /^(.+)-(\d{1,3})$/.exec(alias);
+  const base = numbered ? numbered[1]! : alias;
+  const first = numbered ? Number(numbered[2]) + 1 : 2;
+  const endings = Array.from({ length: 8 }, (_, i) => String(first + i));
+  // "natal-2025" is one year late, not a reason to offer natal-2025-2026
+  if (/-20\d\d$/.test(base)) {
+    const next = base.replace(/\d{4}$/, String(year));
+    return [...(next === alias ? [] : [next]), ...endings.map((end) => withEnding(base, end))];
+  }
+  return [String(year), ...endings].map((end) => withEnding(base, end));
+}
+
+const withEnding = (base: string, end: string) => `${base.slice(0, 31 - end.length).replace(/-+$/, '')}-${end}`;
+
+/**
  * A link copied out of a sentence brings the sentence with it: "see https://x.com/a." or
  * "(https://x.com/a)" or "<https://x.com/a>" from an email. The dot or bracket at the end
  * isn't part of the link, unless the link opened that bracket itself (Wikipedia's

@@ -28,7 +28,7 @@ function save(list) {
 async function api(path, options) {
   const res = await fetch(path, options);
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw Object.assign(new Error(body?.error || 'Something went wrong, try again.'), { status: res.status });
+  if (!res.ok) throw Object.assign(new Error(body?.error || 'Something went wrong, try again.'), { status: res.status, suggestions: body?.suggestions });
   return body;
 }
 
@@ -111,11 +111,28 @@ $('shorten').addEventListener('submit', async (event) => {
   } catch (err) {
     error.textContent = err.message;
     error.hidden = false;
-    $('url').focus();
+    if (err.suggestions?.length) offerNames(err.suggestions);
+    else $('url').focus();
   } finally {
     button.disabled = false;
   }
 });
+
+// a taken name comes back with free ones like it: one click puts it in the field, and the
+// button to shorten is the next thing in reach
+function offerNames(names) {
+  $('error').append(' Free: ');
+  names.forEach((name, i) => {
+    const pick = el('button', { type: 'button', class: 'link-plain' }, name);
+    pick.addEventListener('click', () => {
+      $('alias').value = name;
+      $('error').hidden = true;
+      $('shorten').querySelector('.go').focus();
+    });
+    $('error').append(i ? ', ' : '', pick);
+  });
+  $('alias').focus();
+}
 
 function showResult(link) {
   $('result-link').href = link.shortUrl;

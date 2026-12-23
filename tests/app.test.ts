@@ -3,7 +3,7 @@ import { buildApp } from '../src/app.ts';
 import { browserOf, deviceOf, isBot, referrerOf } from '../src/clicks.ts';
 import { RateLimit } from '../src/limits.ts';
 import { readLines } from '../src/bulk.ts';
-import { badgeSvg, checkAlias, checkUrl, passQuery, randomCode, shortCount, tidyAlias, tidyPasted } from '../src/links.ts';
+import { badgeSvg, checkAlias, checkUrl, passQuery, randomCode, shortCount, similarNames, tidyAlias, tidyPasted } from '../src/links.ts';
 import { hashPassword, passwordMatches } from '../src/password.ts';
 import { startDatabase } from './db.ts';
 
@@ -69,7 +69,9 @@ describe('changing a link later', () => {
     await app.clicks.flush();
     expect((await app.inject({ method: 'GET', url: '/api/links/black-friday' })).json().clicks).toBe(2);
 
-    expect((await change('black-friday', { alias: 'taken' }, link.ownerToken)).statusCode).toBe(409);
+    const clash = await change('black-friday', { alias: 'taken' }, link.ownerToken);
+    expect(clash.statusCode).toBe(409);
+    expect(clash.json().suggestions).toContain('taken-2');
     expect((await change('black-friday', { alias: 42 }, link.ownerToken)).statusCode).toBe(400);
     expect((await change('black-friday', { alias: 'other' })).statusCode).toBe(403);
   });
@@ -205,6 +207,27 @@ describe('making links', () => {
     const taken = await shorten({ url: 'https://other.com', alias: 'black-friday' });
     expect(taken.statusCode).toBe(409);
     expect(taken.json().error).toContain('taken');
+  });
+
+  it('a taken name comes back with free ones like it, and they work', async () => {
+    const year = new Date().getFullYear();
+    for (const alias of ['natal', 'natal-2']) await shorten({ url: 'https://example.com', alias });
+    const { suggestions } = (await shorten({ url: 'https://example.com', alias: 'Natal' })).json();
+    expect(suggestions).toEqual([`natal-${year}`, 'natal-3', 'natal-4']);
+    expect((await shorten({ url: 'https://example.com', alias: suggestions[0] })).statusCode).toBe(201);
+  });
+
+  it('similar names go on from a number, move a year and always pass the name check', () => {
+    expect(similarNames('natal', 2026).slice(0, 3)).toEqual(['natal-2026', 'natal-2', 'natal-3']);
+    expect(similarNames('natal-2', 2026).slice(0, 3)).toEqual(['natal-2026', 'natal-3', 'natal-4']);
+    expect(similarNames('natal-2025', 2026).slice(0, 2)).toEqual(['natal-2026', 'natal-2025-2']);
+    expect(similarNames('natal-2026', 2026).slice(0, 2)).toEqual(['natal-2026-2', 'natal-2026-3']);
+    for (const alias of ['a'.repeat(32), `${'a'.repeat(26)}-bcdef`, '1-2', 'abc']) {
+      for (const name of similarNames(alias, 2026)) {
+        expect(checkAlias(name), name).toEqual({ ok: true, value: name });
+        expect(name).not.toBe(alias);
+      }
+    }
   });
 
   it('refuses what would be dangerous or loop', async () => {

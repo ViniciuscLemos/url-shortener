@@ -6,7 +6,7 @@ import QRCode from 'qrcode';
 import type pg from 'pg';
 import { ClickQueue, browserOf, deviceOf, isBot, referrerOf } from './clicks.ts';
 import { RateLimit } from './limits.ts';
-import { badgeSvg, checkAlias, checkExpiry, checkUrl, passQuery, qrColor, randomCode, shortCount } from './links.ts';
+import { badgeSvg, checkAlias, checkExpiry, checkUrl, passQuery, qrColor, randomCode, shortCount, similarNames } from './links.ts';
 import { DEMO_LINKS } from './demo.ts';
 import { BULK_MAX, readLines } from './bulk.ts';
 import { newOwnerToken, ownerMatches } from './owner.ts';
@@ -115,6 +115,16 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     }
     return undefined;
   }
+
+  // a 409 with up to three names like the one asked for that are still free. Someone can take
+  // one in the meantime, and then it's just another 409
+  async function takenAnswer(alias: string) {
+    const names = similarNames(alias);
+    const { rows } = await pool.query<{ code: string }>('SELECT code FROM links WHERE code = ANY($1)', [names]);
+    const used = new Set(rows.map((r) => r.code));
+    return { error: `"${alias}" is taken, try another name.`, suggestions: names.filter((n) => !used.has(n)).slice(0, 3) };
+  }
+
   app.get('/', (_req, reply) => reply.sendFile('index.html'));
 
   // for the host's health check and the ping that keeps the free instance awake
@@ -147,7 +157,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     }
     const owner = newOwnerToken();
     const link = await insertLink(url.value, alias, expiry.value, owner.hash, password.value && hashPassword(password.value));
-    if (link === null) return reply.code(409).send({ error: `"${alias}" is taken, try another name.` });
+    if (link === null) return reply.code(409).send(await takenAnswer(alias!));
     if (!link) return reply.code(503).send({ error: 'Could not make a code right now, try again.' });
     return reply.code(201).send({ ...view(link, true), ownerToken: owner.token });
   });
@@ -277,7 +287,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
         'UPDATE links SET url = $1, disabled_at = $2, expires_at = $3, password_hash = $4, code = $5 WHERE id = $6 RETURNING *',
         [target, disabledAt, expiresAt, passwordHash, newCode, link.id])).rows[0]!;
     } catch (err) {
-      if ((err as { code?: string }).code === '23505') return reply.code(409).send({ error: `"${newCode}" is taken, try another name.` });
+      if ((err as { code?: string }).code === '23505') return reply.code(409).send(await takenAnswer(newCode));
       throw err;
     }
     // the copy in memory would keep sending people to the old address (or the old name)
