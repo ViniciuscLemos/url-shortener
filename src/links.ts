@@ -135,6 +135,18 @@ export function checkExpiry(value: unknown, now = new Date()): { ok: true; value
   return { ok: true, value: at };
 }
 
+/** When the link starts working: a future moment up to two years ahead, or null for right away. */
+export function checkStart(value: unknown, now = new Date()): Check<Date | null> {
+  if (value === null || value === undefined || value === '') return { ok: true, value: null };
+  // a plain date opens as that day begins in São Paulo, the other end of what checkExpiry does
+  const text = typeof value === 'string' ? value : '';
+  const at = /^\d{4}-\d{2}-\d{2}$/.test(text) ? new Date(`${text}T00:00:00-03:00`) : new Date(text);
+  if (Number.isNaN(at.getTime())) return { ok: false, error: 'The opening date is a date like 2026-12-01 or an ISO time.' };
+  if (at.getTime() <= now.getTime()) return { ok: false, error: 'The opening date has to be in the future. Leave it out and the link works right away.' };
+  if (at.getTime() - now.getTime() > MAX_AHEAD) return { ok: false, error: 'The opening date can be at most two years ahead.' };
+  return { ok: true, value: at };
+}
+
 /** A click count short enough for a badge: 940, 9,412, 12.3k, 1.2M. */
 export function shortCount(n: number): string {
   if (n < 10_000) return n.toLocaleString('en-US');

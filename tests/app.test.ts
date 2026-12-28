@@ -145,6 +145,54 @@ describe('changing a link later', () => {
     expect((await app.inject({ method: 'GET', url: `/api/links/${link.code}` })).json()).toMatchObject({ clicks: 2, expired: true });
   });
 
+  it('a link with an opening date waits for it, without saying where it goes', async () => {
+    const year = new Date().getFullYear() + 1;
+    const link = (await shorten({ url: 'https://launch.example.com', startsAt: `${year}-12-05`, alias: 'launch' })).json();
+    expect(link).toMatchObject({ waiting: true, startsAt: `${year}-12-05T03:00:00.000Z`, url: 'https://launch.example.com/' });
+    for (const code of ['launch', 'launch+']) {
+      const early = await visit(code);
+      expect(early.statusCode).toBe(404);
+      expect(early.headers['cache-control']).toBe('no-store');
+      expect(early.body).toContain(`opens on December 5, ${year}.`);
+      expect(early.body).not.toContain('launch.example.com');
+    }
+    const numbers = async () => (await app.inject({ method: 'GET', url: '/api/links/launch' })).json();
+    expect(await numbers()).toMatchObject({ url: null, waiting: true, locked: false, clicks: 0 });
+
+    // the date arriving, moved by hand in the database while the link is in memory: the patch
+    // drops that copy
+    await db.pool.query("UPDATE links SET starts_at = now() - interval '1 second' WHERE code = 'launch'");
+    await change('launch', { url: 'https://launch.example.com/' }, link.ownerToken);
+    expect((await visit('launch')).headers.location).toBe('https://launch.example.com/');
+    await app.clicks.flush();
+    expect(await numbers()).toMatchObject({ url: 'https://launch.example.com/', waiting: false, clicks: 1 });
+  });
+
+  it('a link in memory opens by itself when the moment comes', async () => {
+    const startsAt = new Date(Date.now() + 1500).toISOString();
+    const link = (await shorten({ url: 'https://launch.example.com', startsAt })).json();
+    expect((await visit(link.code)).statusCode).toBe(404);
+    await new Promise((resolve) => setTimeout(resolve, 1600));
+    expect((await visit(link.code)).statusCode).toBe(302);
+  });
+
+  it('the owner can open it early, and the two dates have to fit', async () => {
+    const day = (n: number) => new Date(Date.now() + n * 864e5).toISOString().slice(0, 10);
+    const link = (await shorten({ url: 'https://a.example.com', startsAt: day(5), expiresAt: day(9) })).json();
+    expect((await visit(link.code)).statusCode).toBe(404);
+    expect((await change(link.code, { startsAt: day(20) }, link.ownerToken)).json().error).toContain('end before it opens');
+    expect((await change(link.code, { expiresAt: day(3) }, link.ownerToken)).statusCode).toBe(400);
+    expect((await change(link.code, { startsAt: null }, link.ownerToken)).json()).toMatchObject({ startsAt: null, waiting: false });
+    expect((await visit(link.code)).statusCode).toBe(302);
+
+    for (const startsAt of ['2020-01-01', 'friday', '2099-01-01', 5]) {
+      expect((await shorten({ url: 'https://a.example.com', startsAt })).statusCode).toBe(400);
+    }
+    expect((await shorten({ url: 'https://a.example.com', startsAt: day(9), expiresAt: day(5) })).statusCode).toBe(400);
+    // opening and ending on the same day is a link for that one day
+    expect((await shorten({ url: 'https://a.example.com', startsAt: day(5), expiresAt: day(5) })).statusCode).toBe(201);
+  });
+
   it('the owner downloads every click as a CSV', async () => {
     const link = (await shorten({ url: 'https://example.com' })).json();
     await visit(link.code, { 'user-agent': CHROME_PHONE, referer: 'https://www.instagram.com/p/1' });

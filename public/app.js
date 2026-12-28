@@ -97,7 +97,7 @@ $('shorten').addEventListener('submit', async (event) => {
     const link = await api('/api/links', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url: withUtm($('url').value), alias: $('alias').value, expiresAt: $('ends').value || undefined, password: $('pass').value || undefined }),
+      body: JSON.stringify({ url: withUtm($('url').value), alias: $('alias').value, startsAt: $('starts').value || undefined, expiresAt: $('ends').value || undefined, password: $('pass').value || undefined }),
     });
     // the owner token comes only in this answer: it's what lets this browser change the link later
     save([{ code: link.code, url: link.url, createdAt: link.createdAt, token: link.ownerToken },
@@ -105,6 +105,7 @@ $('shorten').addEventListener('submit', async (event) => {
     showResult(link);
     $('url').value = '';
     $('alias').value = '';
+    $('starts').value = '';
     $('ends').value = '';
     $('pass').value = '';
     renderLinks();
@@ -193,10 +194,11 @@ async function renderLinks() {
       continue;
     }
     clicks.replaceChildren(week(data.week), el('span', {}, data.clicks.toLocaleString('en-US')));
-    // a link behind a password doesn't say where it goes in this list; the address kept here does
+    // a link behind a password, or not open yet, doesn't say where it goes in this list; the address kept here does
     row.children[1].textContent = plain(data.url ?? link.url);
     if (data.disabled) row.children[3].textContent = 'turned off';
     else if (data.expired) row.children[3].textContent = 'ended';
+    else if (data.waiting) row.children[3].textContent = `opens ${shortDay(data.startsAt)}`;
     row.classList.toggle('is-off', data.disabled || data.expired);
   }
 }
@@ -229,7 +231,7 @@ async function openStats(code) {
   }
   const { stats } = data;
   $('stats-title').textContent = `${host}/${data.code}`;
-  $('stats-dest').textContent = data.url ? `→ ${data.url}` : '→ behind a password';
+  $('stats-dest').textContent = data.url ? `→ ${data.url}` : data.waiting ? '→ shown when it opens' : '→ behind a password';
   showOwner(data);
   setQr($('stats-qr'), data.code, qrColorPicked());
   $('stats-total').textContent = stats.total.toLocaleString('en-US');
@@ -431,6 +433,10 @@ function showOwner(data) {
       ? `Ended on ${when}: people who open it see a "this link has ended" page.`
       : `Works until the end of ${when}, then it stops on its own.`;
   }
+  $('owner-starts').value = data.waiting ? localDay(data.startsAt) : '';
+  $('starts-clear').hidden = !data.waiting;
+  $('stats-starts').hidden = !data.waiting || data.disabled;
+  if (data.waiting) $('stats-starts').textContent = `Opens on ${shortDay(data.startsAt)}. Until then people see a page with that date, and no click is counted.`;
   $('new-url').value = data.url ?? '';
   $('stats-locked').hidden = !data.locked;
   $('owner-pass').value = '';
@@ -476,6 +482,14 @@ function localDay(iso) {
   return new Date(iso).toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
 }
 
+// "Dec 5", with the year only when it isn't this one
+function shortDay(iso) {
+  const year = localDay(iso).slice(0, 4) === localDay(new Date().toISOString()).slice(0, 4) ? undefined : 'numeric';
+  return new Date(iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year, timeZone: 'America/Sao_Paulo' });
+}
+
+$('owner-starts').addEventListener('change', () => change({ startsAt: $('owner-starts').value || null }));
+$('starts-clear').addEventListener('click', () => change({ startsAt: null }));
 $('owner-ends').addEventListener('change', () => change({ expiresAt: $('owner-ends').value || null }));
 $('ends-clear').addEventListener('click', (e) => { e.preventDefault(); change({ expiresAt: null }); });
 
@@ -532,6 +546,8 @@ $('stats-close').addEventListener('click', () => {
 });
 
 for (const id of ['ends', 'owner-ends']) $(id).min = localDay(new Date().toISOString());
+// a link opening today is already open, so the first day to pick is tomorrow
+for (const id of ['starts', 'owner-starts']) $(id).min = localDay(new Date(Date.now() + 86_400_000).toISOString());
 
 let examples = [];
 api('/api/config').then((config) => { examples = config.examples; }).catch(() => {}).finally(renderLinks);

@@ -12,7 +12,7 @@ I wanted something like short.io or Bitly to see how they work inside. Making th
 
 What's there today:
 
-- **Making links:** a random code or a name you pick, campaign tags for Google Analytics, a password or an end date if you want one, or fifty at once from a spreadsheet.
+- **Making links:** a random code or a name you pick, campaign tags for Google Analytics, a password, an opening date or an end date if you want one, or fifty at once from a spreadsheet.
 - **Following them:** clicks per day and per hour, where they came from, phone or computer, which browser, and every click as a CSV.
 - **Sharing them:** a QR code in a brand color, as SVG or a PNG for print, and a `+` at the end of any link to see where it goes before going.
 - **Changing them later** (where it goes, turning it off, deleting it), from the browser that made it, without an account.
@@ -31,6 +31,7 @@ What's there today:
 <img src="docs/delete.png" alt="The page of a link with the question before deleting it: anyone who opens it will get not found, with 'Yes, delete it' and 'Keep it'" width="620">
 
 - **An end date.** A link can be made to work until a date: the Black Friday link that shouldn't keep sending people to a sale that ended. A plain date means the end of that day in São Paulo, which is what people mean by "until the 1st". After it the link answers `410` with a page saying it ended, and stops counting. The date can be changed or cleared later, and the copy of the link kept in memory knows the date too, so a popular link doesn't keep working past it.
+- **An opening date.** For the QR code that goes to the printer this week and the sale that starts on the 5th. Until then the link answers with a page that says which day it opens, counts nothing, and doesn't say where it goes: not in the `+` preview nor in the public numbers, only to its owner. A plain date opens as that day begins in São Paulo, so the same date in both fields makes a link for one day. The page is sent with `no-store`, so someone who came too early isn't shown it again from their own browser on the day. The owner can move the date or open it right away.
 - **Every click as a CSV.** The owner can download every click of a link (time, where from, device, browser) to open in a spreadsheet. The numbers page is public, the list of every visit isn't, so this one needs the token. A value starting with `=`, `+`, `-` or `@` gets a `'` in front, because a referrer can be anything someone sends and a spreadsheet would run it as a formula.
 
 <img src="docs/owner.png" alt="The page of a link with its end date, the field to send it somewhere else, the end date picker, turn off, every click as CSV and delete for good" width="620">
@@ -77,18 +78,18 @@ Works on a phone and follows the system's dark mode:
 
 | | |
 |---|---|
-| `POST /api/links` | `{"url": "...", "alias": "optional, typed freely: Black Friday becomes black-friday", "expiresAt": "optional, 2026-12-01", "password": "optional"}` → the short link (201) with its `ownerToken`, 400 for a bad link or name, 409 for a taken name, with free `suggestions` |
+| `POST /api/links` | `{"url": "...", "alias": "optional, typed freely: Black Friday becomes black-friday", "startsAt": "optional, 2026-11-27", "expiresAt": "optional, 2026-12-01", "password": "optional"}` → the short link (201) with its `ownerToken`, 400 for a bad link or name, 409 for a taken name, with free `suggestions` |
 | `POST /api/links/bulk` | `{"text": "one link per line, a name after a comma"}` → `made` and each line with its link and `ownerToken`, or why not |
-| `PATCH /api/links/{code}` | `Authorization: Bearer <ownerToken>` and `{"url": "..."}`, `{"disabled": true}`, `{"expiresAt": "..." / null}`, `{"password": "..." / null}` or `{"alias": "new name"}` (the old name stops working, 409 when the new one is taken) → the link; 403 without the right token |
+| `PATCH /api/links/{code}` | `Authorization: Bearer <ownerToken>` and `{"url": "..."}`, `{"disabled": true}`, `{"startsAt": "..." / null}`, `{"expiresAt": "..." / null}`, `{"password": "..." / null}` or `{"alias": "new name"}` (the old name stops working, 409 when the new one is taken) → the link; 403 without the right token |
 | `GET /api/links/{code}/clicks.csv` | same token → every click as CSV |
 | `DELETE /api/links/{code}` | same token → 204, the link and its clicks are gone |
 | `GET /api/links?codes=a,b,c` | up to 50 links at once, each with its total and `week` (clicks on each of the last 7 days); unknown codes are left out |
-| `GET /api/links/{code}` | the link, its total and the stats (`?days=` up to 90); `url` is null for a link with a password, unless the owner token comes along |
+| `GET /api/links/{code}` | the link, its total and the stats (`?days=` up to 90); `url` is null for a link with a password or not open yet, unless the owner token comes along |
 | `GET /api/links/{code}/qr.svg` | the QR code of the short link; `?color=` for a brand color |
 | `GET /api/links/{code}/qr.png?size=1200` | the same as PNG, 128 to 2048 pixels |
 | `GET /api/links/{code}/badge.svg` | the total as a small `clicks \| 1,234` image for a README (`?label=` up to 24 characters); cached 5 minutes |
 | `GET /{code}+` | where the short link goes, without going (no click counted) |
-| `GET /{code}` | the redirect (410 when the link is turned off), or the password page. Its query goes on to the long link (`/promo?utm_source=story`), without replacing what the long link already has |
+| `GET /{code}` | the redirect (410 when the link is turned off or ended, 404 before it opens), or the password page. Its query goes on to the long link (`/promo?utm_source=story`), without replacing what the long link already has |
 | `POST /{code}` | the password page's form (`password`) → 303 to the link, 401 when wrong, 429 after ten tries |
 
 ## Running it

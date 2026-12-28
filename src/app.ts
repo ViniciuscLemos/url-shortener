@@ -6,7 +6,7 @@ import QRCode from 'qrcode';
 import type pg from 'pg';
 import { ClickQueue, browserOf, deviceOf, isBot, referrerOf } from './clicks.ts';
 import { RateLimit } from './limits.ts';
-import { badgeSvg, checkAlias, checkExpiry, checkUrl, passQuery, qrColor, randomCode, shortCount, similarNames } from './links.ts';
+import { badgeSvg, checkAlias, checkExpiry, checkStart, checkUrl, passQuery, qrColor, randomCode, shortCount, similarNames } from './links.ts';
 import { DEMO_LINKS } from './demo.ts';
 import { BULK_MAX, readLines } from './bulk.ts';
 import { newOwnerToken, ownerMatches } from './owner.ts';
@@ -24,6 +24,7 @@ interface Link {
   owner_token_hash: Buffer | null;
   disabled_at: Date | null;
   expires_at: Date | null;
+  starts_at: Date | null;
   password_hash: string | null;
 }
 
@@ -45,7 +46,7 @@ export interface Options {
  * The most used links stay in memory, so a redirect usually doesn't touch the database.
  * A Map keeps insertion order: reading an entry moves it to the end, the oldest goes first.
  */
-interface Cached { id: number; url: string; expiresAt: number | null; password: string | null }
+interface Cached { id: number; url: string; startsAt: number | null; expiresAt: number | null; password: string | null }
 
 class RecentLinks {
   private map = new Map<string, Cached>();
@@ -82,15 +83,20 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
   // guessing a link's password: a few tries per IP and link, then wait
   const tries = new RateLimit(10, 10 * 60_000);
 
-  // a link behind a password doesn't say where it goes, except to whoever made it
+  const waiting = (link: Link) => link.starts_at != null && link.starts_at.getTime() > Date.now();
+
+  // a link behind a password, or one that hasn't opened yet, doesn't say where it goes, except
+  // to whoever made it
   const view = (link: Link, owner = false) => ({
     code: link.code,
     shortUrl: `${baseUrl}/${link.code}`,
-    url: link.password_hash && !owner ? null : link.url,
+    url: (link.password_hash || waiting(link)) && !owner ? null : link.url,
     locked: link.password_hash != null,
     createdAt: link.created_at,
     clicks: Number(link.clicks),
     disabled: link.disabled_at != null,
+    startsAt: link.starts_at,
+    waiting: waiting(link),
     expiresAt: link.expires_at,
     expired: link.expires_at != null && link.expires_at.getTime() <= Date.now(),
   });
@@ -103,12 +109,12 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
 
   // One insert: a name asked for (taken comes back as null), or a random code, tried again
   // on the rare collision among 34 billion. undefined when no code could be made.
-  async function insertLink(url: string, alias: string | null, expiresAt: Date | null, ownerHash: Buffer, passwordHash: string | null) {
+  async function insertLink(url: string, alias: string | null, expiresAt: Date | null, ownerHash: Buffer, passwordHash: string | null, startsAt: Date | null = null) {
     for (let attempt = 0; attempt < (alias ? 1 : 5); attempt++) {
       const { rows } = await pool.query<Link>(
-        `INSERT INTO links (code, url, owner_token_hash, expires_at, password_hash) VALUES ($1, $2, $3, $4, $5)
+        `INSERT INTO links (code, url, owner_token_hash, expires_at, password_hash, starts_at) VALUES ($1, $2, $3, $4, $5, $6)
          ON CONFLICT (code) DO NOTHING RETURNING *`,
-        [alias ?? randomCode(), url, ownerHash, expiresAt, passwordHash],
+        [alias ?? randomCode(), url, ownerHash, expiresAt, passwordHash, startsAt],
       );
       if (rows[0]) return rows[0];
       if (alias) return null;
@@ -135,7 +141,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
 
   app.get('/api/config', async () => ({ examples: options.demo ? DEMO_LINKS.map((l) => l.code) : [] }));
 
-  app.post<{ Body: { url?: unknown; alias?: unknown; expiresAt?: unknown; password?: unknown } }>('/api/links', async (req, reply) => {
+  app.post<{ Body: { url?: unknown; alias?: unknown; startsAt?: unknown; expiresAt?: unknown; password?: unknown } }>('/api/links', async (req, reply) => {
     const wait = limit.take(req.ip);
     if (wait) {
       const minutes = Math.ceil(wait / 60_000);
@@ -147,6 +153,9 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     if (!url.ok) return reply.code(400).send({ error: url.error });
     const expiry = checkExpiry(body.expiresAt);
     if (!expiry.ok) return reply.code(400).send({ error: expiry.error });
+    const start = checkStart(body.startsAt);
+    if (!start.ok) return reply.code(400).send({ error: start.error });
+    if (neverOpens(start.value, expiry.value)) return reply.code(400).send({ error: NEVER_OPENS });
     const password = checkPassword(body.password);
     if (!password.ok) return reply.code(400).send({ error: password.error });
     let alias: string | null = null;
@@ -156,7 +165,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
       alias = checked.value;
     }
     const owner = newOwnerToken();
-    const link = await insertLink(url.value, alias, expiry.value, owner.hash, password.value && hashPassword(password.value));
+    const link = await insertLink(url.value, alias, expiry.value, owner.hash, password.value && hashPassword(password.value), start.value);
     if (link === null) return reply.code(409).send(await takenAnswer(alias!));
     if (!link) return reply.code(503).send({ error: 'Could not make a code right now, try again.' });
     return reply.code(201).send({ ...view(link, true), ownerToken: owner.token });
@@ -240,7 +249,7 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
 
   // Change where a link goes, or turn it off and on. Only with the token given when it was
   // made: there are no accounts, the browser that made the link is the owner.
-  app.patch<{ Params: { code: string }; Body: { url?: unknown; disabled?: unknown; expiresAt?: unknown; password?: unknown; alias?: unknown } }>('/api/links/:code', async (req, reply) => {
+  app.patch<{ Params: { code: string }; Body: { url?: unknown; disabled?: unknown; startsAt?: unknown; expiresAt?: unknown; password?: unknown; alias?: unknown } }>('/api/links/:code', async (req, reply) => {
     const code = req.params.code.toLowerCase();
     const { rows } = await pool.query<Link>('SELECT * FROM links WHERE code = $1', [code]);
     const link = rows[0];
@@ -266,6 +275,14 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
       if (!expiry.ok) return reply.code(400).send({ error: expiry.error });
       expiresAt = expiry.value;
     }
+    // null opens it right away
+    let startsAt = link.starts_at;
+    if (body.startsAt !== undefined) {
+      const start = checkStart(body.startsAt);
+      if (!start.ok) return reply.code(400).send({ error: start.error });
+      startsAt = start.value;
+    }
+    if (neverOpens(startsAt, expiresAt)) return reply.code(400).send({ error: NEVER_OPENS });
     // a new password replaces the old one; null takes it off
     let passwordHash = link.password_hash;
     if (body.password !== undefined) {
@@ -284,8 +301,8 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     let updated: Link;
     try {
       updated = (await pool.query<Link>(
-        'UPDATE links SET url = $1, disabled_at = $2, expires_at = $3, password_hash = $4, code = $5 WHERE id = $6 RETURNING *',
-        [target, disabledAt, expiresAt, passwordHash, newCode, link.id])).rows[0]!;
+        'UPDATE links SET url = $1, disabled_at = $2, expires_at = $3, password_hash = $4, code = $5, starts_at = $6 WHERE id = $7 RETURNING *',
+        [target, disabledAt, expiresAt, passwordHash, newCode, startsAt, link.id])).rows[0]!;
     } catch (err) {
       if ((err as { code?: string }).code === '23505') return reply.code(409).send(await takenAnswer(newCode));
       throw err;
@@ -373,16 +390,20 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
   async function lookUp(code: string): Promise<Cached | { status: number; page: string }> {
     let link = recent.get(code);
     if (!link) {
-      const { rows } = await pool.query<{ id: string; url: string; disabled_at: Date | null; expires_at: Date | null; password_hash: string | null }>(
-        'SELECT id, url, disabled_at, expires_at, password_hash FROM links WHERE code = $1', [code]);
+      const { rows } = await pool.query<{ id: string; url: string; disabled_at: Date | null; expires_at: Date | null; starts_at: Date | null; password_hash: string | null }>(
+        'SELECT id, url, disabled_at, expires_at, starts_at, password_hash FROM links WHERE code = $1', [code]);
       if (!rows[0]) return { status: 404, page: notFoundPage(baseUrl) };
       // turned off: 410 Gone, and not kept in memory, so turning it back on works right away
       if (rows[0].disabled_at) return { status: 410, page: offPage(baseUrl) };
-      link = { id: Number(rows[0].id), url: rows[0].url, expiresAt: rows[0].expires_at?.getTime() ?? null, password: rows[0].password_hash };
+      link = { id: Number(rows[0].id), url: rows[0].url, startsAt: rows[0].starts_at?.getTime() ?? null, expiresAt: rows[0].expires_at?.getTime() ?? null, password: rows[0].password_hash };
       recent.set(code, link);
     }
     // past its end date: gone, and no click counted. The copy in memory knows the date too
     if (link.expiresAt != null && Date.now() >= link.expiresAt) return { status: 410, page: expiredPage(baseUrl) };
+    // not open yet: a 404 for now, with the day it opens but not where it goes
+    if (link.startsAt != null && Date.now() < link.startsAt) {
+      return { status: 404, page: waitingPage(baseUrl, new Date(link.startsAt), options.timezone ?? 'America/Sao_Paulo') };
+    }
     return link;
   }
 
@@ -396,7 +417,8 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     const preview = req.params.code.endsWith('+');
     const code = (preview ? req.params.code.slice(0, -1) : req.params.code).toLowerCase();
     const link = await lookUp(code);
-    if ('page' in link) return reply.code(link.status).type('text/html').send(link.page);
+    // no-store: whoever came a minute too early must not get the same page again from their browser
+    if ('page' in link) return reply.code(link.status).header('Cache-Control', 'no-store').type('text/html').send(link.page);
     reply.header('Cache-Control', 'private, max-age=0');
     // behind a password: the form, and the click counts once it's opened. The page carries
     // where the visit came from, so the numbers still say Instagram and not "this site"
@@ -455,6 +477,21 @@ function expiredPage(baseUrl: string): string {
 <title>Link ended</title><link rel="stylesheet" href="/assets/styles.css"></head>
 <body><main class="wrap missing"><p class="kicker">410</p><h1>This short link has ended.</h1>
 <p>It was made to work until a date, and that date has passed. <a href="${baseUrl}/">Make your own</a></p></main></body></html>`;
+}
+
+// a link that ends before it opens would never work, which nobody means to make
+const NEVER_OPENS = 'The link would end before it opens. Check the two dates.';
+const neverOpens = (startsAt: Date | null, expiresAt: Date | null) => startsAt != null && expiresAt != null && startsAt >= expiresAt;
+
+function waitingPage(baseUrl: string, opens: Date, timeZone: string): string {
+  const day = opens.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone });
+  const time = opens.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone });
+  // midnight is just "that day"
+  const when = time === '00:00' ? day : `${day} at ${time}`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Not open yet</title><link rel="stylesheet" href="/assets/styles.css"></head>
+<body><main class="wrap missing"><p class="kicker">Not yet</p><h1>This short link opens on ${when}.</h1>
+<p>Come back then, the same link will work. <a href="${baseUrl}/">Make your own</a></p></main></body></html>`;
 }
 
 function offPage(baseUrl: string): string {
