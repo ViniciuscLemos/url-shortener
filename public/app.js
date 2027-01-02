@@ -219,16 +219,23 @@ function week(days) {
 
 // the numbers of one link
 
-async function openStats(code) {
+// how far back the charts go; it stays as picked when another link is opened, to compare them
+let period = 30;
+let asked = 0;
+
+async function openStats(code, { stay = false } = {}) {
   for (const tr of $('links').children) tr.setAttribute('aria-selected', String(tr.dataset.code === code));
+  const turn = ++asked;
   let data;
   try {
     // with the token, a link behind a password still shows its owner where it goes
     const token = tokenOf(code);
-    data = await api(`/api/links/${code}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
+    data = await api(`/api/links/${code}?days=${period}`, token ? { headers: { Authorization: `Bearer ${token}` } } : undefined);
   } catch (err) {
     return;
   }
+  // two quick clicks: an answer that comes late doesn't draw over the newer one
+  if (turn !== asked) return;
   const { stats } = data;
   $('stats-title').textContent = `${host}/${data.code}`;
   $('stats-dest').textContent = data.url ? `→ ${data.url}` : data.waiting ? '→ shown when it opens' : '→ behind a password';
@@ -247,9 +254,18 @@ async function openStats(code) {
   bars('devices', stats.devices, (name) => name[0].toUpperCase() + name.slice(1));
   bars('browsers', stats.browsers, (name) => name);
   $('stats').hidden = false;
+  if (stay) return;
   $('stats').scrollIntoView({ behavior: 'smooth', block: 'start' });
   $('stats').focus({ preventScroll: true });
 }
+
+$('period').addEventListener('click', (event) => {
+  const days = Number(event.target.closest('button')?.dataset.days);
+  if (!days || days === period || !current) return;
+  period = days;
+  for (const button of $('period').children) button.setAttribute('aria-pressed', String(Number(button.dataset.days) === period));
+  openStats(current.code, { stay: true });
+});
 
 // the same image works to look at and to download (a file named after the link)
 function setQr(link, code, color = '161513') {
@@ -295,7 +311,8 @@ function drawChart(days) {
   const svg = $('chart');
   const width = 600;
   const height = 120;
-  const gap = 3;
+  // 90 bars with the usual gap would be thinner than the space between them
+  const gap = days.length > 60 ? 2 : 3;
   const barWidth = width / days.length - gap;
   const max = Math.max(1, ...days.map((d) => d.clicks));
   svg.setAttribute('viewBox', `0 0 ${width} ${height}`);
@@ -306,7 +323,7 @@ function drawChart(days) {
   Object.entries({ x1: 0, x2: width, y1: height - 0.5, y2: height - 0.5 }).forEach(([k, v]) => base.setAttribute(k, v));
   parts.push(base);
   days.forEach((d, i) => {
-    // a day with no clicks still gets a sliver, so the 30 days read as a row
+    // a day with no clicks still gets a sliver, so the days read as a row
     const h = d.clicks ? Math.max(3, (d.clicks / max) * (height - 8)) : 2;
     const rect = document.createElementNS(ns, 'rect');
     rect.setAttribute('x', i * (barWidth + gap));
@@ -322,7 +339,8 @@ function drawChart(days) {
   svg.replaceChildren(...parts);
 
   const best = days.reduce((a, b) => (b.clicks > a.clicks ? b : a), days[0]);
-  $('chart-label').textContent = `Clicks per day for the last 30 days. Busiest day: ${best.day} with ${best.clicks}.`;
+  $('chart-days').textContent = days.length;
+  $('chart-label').textContent = `Clicks per day for the last ${days.length} days. Busiest day: ${best.day} with ${best.clicks}.`;
   const [y, m, dd] = days[0].day.split('-').map(Number);
   $('axis-start').textContent = new Date(y, m - 1, dd).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 }
@@ -350,7 +368,7 @@ function drawHours(hours) {
     : `· ${Math.round((100 * window3) / total)}% of the clicks come between ${best}h and ${(best + 3) % 24}h`;
 }
 
-// the 30 days against the 30 before: is the link picking up or fading? Nothing to compare
+// the days on the chart against as many before: is the link picking up or fading? Nothing to compare
 // for a link that didn't exist then, and a small difference isn't news
 function changeNote(days, previous) {
   const now = days.reduce((s, d) => s + d.clicks, 0);

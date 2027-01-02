@@ -534,6 +534,15 @@ describe('counting clicks', () => {
     expect((await app.inject({ method: 'GET', url: `/api/links/${code}?days=7` })).json().stats.previous).toBe(0);
   });
 
+  it('gives as many days as asked, from 1 to 90', async () => {
+    const { code } = (await shorten({ url: 'https://example.com/period' })).json();
+    for (const [asked, got] of [['7', 7], ['90', 90], ['500', 90], ['7.5', 7], ['0.4', 30], ['-3', 1], ['week', 30]] as const) {
+      const res = await app.inject({ method: 'GET', url: `/api/links/${code}?days=${asked}` });
+      expect(res.statusCode, asked).toBe(200);
+      expect(res.json().stats.days, asked).toHaveLength(got);
+    }
+  });
+
   it('a batch of clicks across links lands in one go', async () => {
     const a = (await shorten({ url: 'https://a.com' })).json().code;
     const b = (await shorten({ url: 'https://b.com' })).json().code;

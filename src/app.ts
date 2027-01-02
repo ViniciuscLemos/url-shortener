@@ -243,7 +243,8 @@ export function buildApp(options: Options): FastifyInstance & { clicks: ClickQue
     // the clicks still waiting in the queue would make the numbers look behind
     await clicks.flush();
     const fresh = (await pool.query<Link>('SELECT * FROM links WHERE id = $1', [link.id])).rows[0]!;
-    const days = Math.min(Math.max(Number(req.query.days) || 30, 1), 90);
+    // whole days: ?days=7.5 used to reach Postgres, which has no half day to give back
+    const days = Math.min(Math.max(Math.trunc(Number(req.query.days)) || 30, 1), 90);
     return { ...view(fresh, ownerMatches(req.headers.authorization, fresh.owner_token_hash)), stats: await linkStats(pool, fresh.id, Number(fresh.clicks), days, options.timezone) };
   });
 
